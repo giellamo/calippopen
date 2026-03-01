@@ -1,0 +1,71 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 28,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "linux",
+      "displayName": "Linux (g++-14, hosted, C++20)",
+      "description": "calippopen::core + calippopen::linux + calippopen::vcan — Ubuntu 24.04 / Docker",
+      "inherits": "base",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/linux-gcc14.cmake",
+      "cacheVariables": {
+        "CALIPPOPEN_TARGET": "linux",
+        "CMAKE_BUILD_TYPE": "Debug",
+        "BUILD_TESTING": "ON",
+        "CMAKE_CXX_FLAGS": "-Wall -Wextra -Werror"
+      }
+    },
+    {
+      "name": "mcu",
+      "displayName": "MCU (arm-none-eabi-g++, freestanding, C++20)",
+      "description": "calippopen::core only — Cortex-M4, -ffreestanding -fno-exceptions -fno-rtti",
+      "inherits": "base",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/arm-none-eabi.cmake",
+      "cacheVariables": {
+        "CALIPPOPEN_TARGET": "mcu",
+        "CMAKE_BUILD_TYPE": "MinSizeRel",
+        "BUILD_TESTING": "OFF",
+        "CMAKE_CXX_FLAGS": "-Wall -Wextra"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "linux",
+      "configurePreset": "linux",
+      "jobs": 0
+    },
+    {
+      "name": "mcu",
+      "configurePreset": "mcu",
+      "jobs": 0
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "linux",
+      "configurePreset": "linux",
+      "output": {
+        "verbosity": "extra"
+      },
+      "filter": {
+        "exclude": {
+          "label": "pending"
+        }
+      }
+    }
+  ]
+}

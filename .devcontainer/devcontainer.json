@@ -1,0 +1,32 @@
+{
+  "name": "calippopen dev",
+  "build": {
+    "dockerfile": "../Dockerfile",
+    "context": ".."
+  },
+  "runArgs": [
+    "--cap-add=NET_ADMIN"
+  ],
+  "workspaceFolder": "/workspace",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind,consistency=cached",
+  "postStartCommand": "scripts/vcan-setup.sh",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-vscode.cpptools",
+        "ms-vscode.cmake-tools",
+        "ms-vscode.cpptools-extension-pack",
+        "llvm-vs-code-extensions.vscode-clangd"
+      ],
+      "settings": {
+        "cmake.configureArgs": [
+          "-DCMAKE_CXX_COMPILER=g++-14",
+          "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+        ],
+        "cmake.buildDirectory": "${workspaceFolder}/build/linux",
+        "C_Cpp.default.compileCommands": "${workspaceFolder}/build/linux/compile_commands.json"
+      }
+    }
+  },
+  "remoteUser": "root"
+}

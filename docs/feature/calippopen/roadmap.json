@@ -1,0 +1,194 @@
+{
+  "roadmap": {
+    "project_id": "calippopen",
+    "created_at": "2026-03-01T08:32:50Z",
+    "total_steps": 6,
+    "phases": 3
+  },
+  "phases": [
+    {
+      "id": "01",
+      "name": "Foundation — build system, core value types, CanDriver concept",
+      "steps": [
+        {
+          "id": "01-01",
+          "name": "CMake project structure and toolchain files",
+          "criteria": "cmake --preset linux and --preset mcu both configure without error; cmake_minimum_required VERSION 3.28 is declared",
+          "description": "Bootstrap the dual-target CMake project: calippopen::core (INTERFACE, freestanding) and calippopen::vcan (Linux CI) library targets, Linux and MCU toolchain files, and CMake minimum version 3.28 declaration.",
+          "acceptance_criteria": [
+            "cmake --preset linux configures without error with g++14 on Ubuntu 24.04",
+            "cmake --preset mcu configures without error with arm-none-eabi-g++12 toolchain file",
+            "CMakeLists.txt first non-comment line declares cmake_minimum_required VERSION 3.28",
+            "calippopen::core target links zero system libraries and passes -ffreestanding on MCU preset"
+          ],
+          "files_to_modify": [
+            "CMakeLists.txt",
+            "cmake/toolchains/arm-none-eabi.cmake",
+            "cmake/toolchains/linux-gcc14.cmake",
+            "src/CMakeLists.txt"
+          ],
+          "dependencies": [],
+          "estimated_hours": 2,
+          "quality_gates": [
+            "ci_infrastructure_test SCENARIO 'Build system rejects CMake older than 3.28' passes",
+            "-Wall -Wextra -Werror clean on both toolchain presets"
+          ]
+        },
+        {
+          "id": "01-02",
+          "name": "Core value types — CanFdFrame, DriverError, AccessType",
+          "criteria": "CanFdFrame, DriverError, AccessType compile freestanding with arm-none-eabi-g++ -ffreestanding; no #ifdef in any core header",
+          "description": "Define the three foundational value types used across calippopen::core. All headers must be freestanding-safe, contain no #ifdef, no virtual, no iostream, and compile under both toolchains.",
+          "acceptance_criteria": [
+            "CanFdFrame compiles with arm-none-eabi-g++ -ffreestanding -fno-exceptions -fno-rtti -mcpu=cortex-m4 with zero warnings",
+            "DriverError exposes a message() accessor returning a compile-time-safe string view — no std::string or heap allocation",
+            "AccessType enum class values ReadOnly, ReadWrite, WriteOnly are present and usable in constexpr contexts",
+            "No #ifdef appears in any file under include/calippopen/core/ — verified by ci_infrastructure_test no-#ifdef scenario"
+          ],
+          "files_to_modify": [
+            "include/calippopen/core/can/can_fd_frame.hpp",
+            "include/calippopen/core/can/driver_error.hpp",
+            "include/calippopen/core/od/access_type.hpp"
+          ],
+          "dependencies": ["01-01"],
+          "estimated_hours": 2,
+          "quality_gates": [
+            "ci_infrastructure_test SCENARIO 'Shared calippopen headers contain no preprocessor platform guards' passes",
+            "ci_infrastructure_test SCENARIO 'Any calippopen::core header compiles cleanly under freestanding constraints' passes for these three headers"
+          ]
+        },
+        {
+          "id": "01-03",
+          "name": "CanDriver concept definition",
+          "criteria": "A struct satisfying open/send/receive matches CanDriver<T>; a struct missing send() produces a diagnostic naming 'CanDriver' and 'send'",
+          "description": "Define the calippopen::CanDriver C++20 concept in a freestanding-safe header. The concept constrains the three required operations: open, send, receive. A type missing send must produce a compiler diagnostic naming both the concept and the missing method.",
+          "acceptance_criteria": [
+            "A struct satisfying open(), send(CanFdFrame) -> expected<void, DriverError>, and receive() -> expected<CanFdFrame, DriverError> matches CanDriver<T>",
+            "A struct missing send() causes static_assert failure whose output contains the string 'CanDriver' and the string 'send'",
+            "CanDriver concept header compiles with arm-none-eabi-g++ freestanding flags without errors or warnings",
+            "CanDriver concept header contains no #ifdef, no virtual, no iostream"
+          ],
+          "files_to_modify": [
+            "include/calippopen/core/can/can_driver.hpp"
+          ],
+          "dependencies": ["01-02"],
+          "estimated_hours": 2,
+          "quality_gates": [
+            "ci_infrastructure_test SCENARIO 'A CAN driver missing a required method produces a readable compile-time error naming the concept' passes",
+            "-Wall -Wextra -Werror clean on Linux and MCU presets for this header"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "02",
+      "name": "Protocol skeleton — OD DSL and HeartbeatProducer pure function",
+      "steps": [
+        {
+          "id": "02-01",
+          "name": "OD DSL — OdEntry, OdMap template pack, OdStorage, standard_entries",
+          "criteria": "WalkingSkeletonOd compiles freestanding; default_value<0x1017,0>() == 1000u; duplicate index produces compile error naming the index",
+          "description": "Implement the compile-time Object Dictionary DSL: OdEntry<Index, SubIndex, ValueType, AccessType, Default> type, OdMap<Entries...> variadic template with duplicate-detection static_assert, OdStorage for writable values, and standard_entries.hpp type constraints for CiA 301 well-known indices.",
+          "acceptance_criteria": [
+            "WalkingSkeletonOd (OdMap with 0x1000, 0x1017, 0x1018 entries) compiles on g++14 and arm-none-eabi-g++ freestanding without errors",
+            "OdMap<>::default_value<0x1017, 0>() returns 1000u as a constexpr uint16_t — verified by static_assert in od_test_types.hpp",
+            "OdMap with two entries at identical index/subindex produces a compile error whose output contains 'duplicate' or 'Duplicate' and '1017'",
+            "OdEntry<0x1017, 0, uint32_t, ...> (wrong type) produces a compile error whose output contains 'uint16_t' and '1017'",
+            "OdMap<>::has<Index, SubIndex>() is usable in static_assert context at compile time"
+          ],
+          "files_to_modify": [
+            "include/calippopen/core/od/od_entry.hpp",
+            "include/calippopen/core/od/od_map.hpp",
+            "include/calippopen/core/od/od_storage.hpp",
+            "include/calippopen/core/od/standard_entries.hpp"
+          ],
+          "dependencies": ["01-02"],
+          "estimated_hours": 4,
+          "quality_gates": [
+            "ci_infrastructure_test SCENARIO 'The shared od/device_od.hpp header compiles on both Linux and MCU toolchains' passes",
+            "ci_infrastructure_test SCENARIO 'A developer who declares two OD entries at the same index gets a readable compile-time error' passes",
+            "walking_skeleton_test SCENARIO 'OD definition is validated entirely at compile time' static_assert passes"
+          ]
+        },
+        {
+          "id": "02-02",
+          "name": "NmtState enum and HeartbeatProducer pure function",
+          "criteria": "NmtState::Operational == 0x05; HeartbeatProducer returns CanFdFrame with id 0x700+node_id when elapsed >= period; pure function, freestanding",
+          "description": "Define the NmtState enum class (Initializing, PreOperational, Operational, Stopped) with CiA 301 wire encodings, and the HeartbeatProducer pure function that maps (node_id, NmtState, heartbeat_period_ms, elapsed_ms) to an optional CanFdFrame. No side effects, no allocation, freestanding-safe.",
+          "acceptance_criteria": [
+            "NmtState::Operational wire-encodes to 0x05, PreOperational to 0x7F, Stopped to 0x04 — usable in constexpr switch",
+            "HeartbeatProducer returns a CanFdFrame with id == 0x700 + node_id and data[0] == 0x05 when state is Operational and elapsed >= period",
+            "HeartbeatProducer returns nullopt (or empty expected) when elapsed < period — no spurious frames emitted",
+            "HeartbeatProducer is a pure function: same inputs always produce same output, no global state accessed",
+            "Both headers compile under arm-none-eabi-g++ freestanding with -fno-exceptions -fno-rtti zero warnings"
+          ],
+          "files_to_modify": [
+            "include/calippopen/core/nmt/nmt_state.hpp",
+            "include/calippopen/core/nmt/heartbeat_producer.hpp"
+          ],
+          "dependencies": ["01-02"],
+          "estimated_hours": 2,
+          "quality_gates": [
+            "canopen_matchers.hpp nmt_state_payload(NmtState::Operational) == 0x05 compiles against nmt_state.hpp",
+            "-Wall -Wextra -Werror clean on both toolchain presets",
+            "No iostream, no virtual, no #ifdef in either header"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "03",
+      "name": "Driver and CI validation — VcanDriver, Node composition root, acceptance test target",
+      "steps": [
+        {
+          "id": "03-01",
+          "name": "VcanDriver, Node<OD,Driver> composition root, and acceptance test CMake wiring",
+          "criteria": "walking_skeleton_test WS-01 passes (COB-ID 0x701, payload 0x05 on vcan0); mcu target links with zero heap symbols; -Wall -Wextra -Werror clean",
+          "description": "Implement VcanDriver (SocketCAN FD, satisfies CanDriver concept, returns std::expected on all paths), Node<OD, Driver> composition root with initialize()/spin_once() interface driving HeartbeatProducer per tick, and wire the acceptance test CMake target against calippopen::core and calippopen::vcan. MCU CMake target cross-compiles the shared headers with arm-none-eabi-g++ and produces calippopen_mcu.elf with linker map.",
+          "acceptance_criteria": [
+            "walking_skeleton_test SCENARIO 'Developer sees the first Heartbeat frame after node starts on vcan0' passes — COB-ID 0x701, payload 0x05 observed within 2 seconds",
+            "VcanDriver::open('vcan99') returns an error whose message() contains 'vcan99' — named interface in error path",
+            "cmake --build . --target mcu produces build/mcu/calippopen_mcu.elf with zero heap symbols absent from linker map",
+            "cmake --build . --target calippopen_acceptance_tests succeeds with -Wall -Wextra -Werror on g++14",
+            "No iostream anywhere in include/calippopen/ or src/"
+          ],
+          "files_to_modify": [
+            "include/calippopen/vcan/vcan_driver.hpp",
+            "src/vcan/vcan_driver.cpp",
+            "include/calippopen/core/node.hpp",
+            "src/mcu/main_mcu.cpp"
+          ],
+          "dependencies": ["01-03", "02-01", "02-02"],
+          "estimated_hours": 5,
+          "quality_gates": [
+            "walking_skeleton_test [walking_skeleton][integration] scenario GREEN",
+            "cmake --build . --target mcu completes with arm-none-eabi-g++ zero errors",
+            "check-zero-heap.sh exits 0 against MCU linker map",
+            "-Wall -Wextra -Werror clean on both toolchain presets"
+          ]
+        }
+      ]
+    }
+  ],
+  "implementation_scope": {
+    "source_directories": [
+      "include/calippopen/",
+      "src/"
+    ],
+    "test_directories": [
+      "tests/acceptance/calippopen/",
+      "tests/unit/"
+    ],
+    "excluded_patterns": [
+      "build/",
+      ".git/",
+      "*.map",
+      "*.elf"
+    ]
+  },
+  "validation": {
+    "status": "approved",
+    "reviewer": "nw-software-crafter-reviewer",
+    "approved_at": "2026-03-01T08:45:00Z"
+  }
+}

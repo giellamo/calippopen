@@ -1,0 +1,138 @@
+name: calippopen
+
+# NOTE: Integration tests (test-integration) require the vcan kernel module
+# to be loaded on the HOST before running:
+#   sudo modprobe vcan
+# The container then creates the vcan0 interface via NET_ADMIN.
+
+x-base: &base
+  image: calippopen-dev:latest
+  build:
+    context: .
+    dockerfile: Dockerfile
+  volumes:
+    - .:/workspace:cached
+    - calippopen-build-cache:/workspace/build
+  working_dir: /workspace
+
+services:
+
+  # ── Build: Linux target ───────────────────────────────────────────────────
+  build-linux:
+    <<: *base
+    command: >
+      bash -c "
+        cmake -S . -B build/linux -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_CXX_COMPILER=g++-14
+          -DCALIPPOPEN_TARGET=linux
+          -DCMAKE_CXX_FLAGS='-Wall -Wextra -Werror'
+        && cmake --build build/linux --parallel $(nproc)
+      "
+
+  # ── Build: MCU cross-compile (arm-none-eabi) ──────────────────────────────
+  build-mcu:
+    <<: *base
+    command: >
+      bash -c "
+        cmake -S . -B build/mcu -G Ninja
+          -DCMAKE_BUILD_TYPE=MinSizeRel
+          -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-arm-none-eabi.cmake
+          -DCALIPPOPEN_TARGET=mcu
+          -DCMAKE_CXX_FLAGS='-Wall -Wextra -Werror'
+        && cmake --build build/mcu --parallel $(nproc)
+        && scripts/check-zero-heap.sh build/mcu
+      "
+
+  # ── Test: unit tests (no vcan, no hardware needed) ───────────────────────
+  test-unit:
+    <<: *base
+    command: >
+      bash -c "
+        cmake -S . -B build/linux -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_CXX_COMPILER=g++-14
+          -DCALIPPOPEN_TARGET=linux
+          -DCMAKE_CXX_FLAGS='-Wall -Wextra -Werror'
+        && cmake --build build/linux --parallel $(nproc)
+        && ctest --test-dir build/linux -L unit -V --output-junit test-results/unit.xml
+      "
+
+  # ── Test: integration tests (vcan — requires NET_ADMIN + host modprobe) ───
+  test-integration:
+    <<: *base
+    cap_add:
+      - NET_ADMIN
+    command: >
+      bash -c "
+        ip link add vcan0 type vcan 2>/dev/null || true
+        && ip link set vcan0 up
+        && cmake -S . -B build/linux -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_CXX_COMPILER=g++-14
+          -DCALIPPOPEN_TARGET=linux
+        && cmake --build build/linux --parallel $(nproc)
+        && ctest --test-dir build/linux -L integration -V --output-junit test-results/integration.xml
+      "
+
+  # ── Test: all (unit + integration) ───────────────────────────────────────
+  test-all:
+    <<: *base
+    cap_add:
+      - NET_ADMIN
+    command: >
+      bash -c "
+        ip link add vcan0 type vcan 2>/dev/null || true
+        && ip link set vcan0 up
+        && cmake -S . -B build/linux -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_CXX_COMPILER=g++-14
+          -DCALIPPOPEN_TARGET=linux
+          -DCMAKE_CXX_FLAGS='-Wall -Wextra -Werror'
+        && cmake --build build/linux --parallel $(nproc)
+        && ctest --test-dir build/linux -V --output-junit test-results/all.xml
+      "
+
+  # ── CI: full gate (build linux + build mcu + all tests) ──────────────────
+  ci:
+    <<: *base
+    cap_add:
+      - NET_ADMIN
+    command: >
+      bash -c "
+        set -e
+        echo '=== Linux build ==='
+        cmake -S . -B build/linux -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_CXX_COMPILER=g++-14
+          -DCMAKE_CXX_FLAGS='-Wall -Wextra -Werror'
+        && cmake --build build/linux --parallel $(nproc)
+
+        echo '=== MCU cross-compile ==='
+        cmake -S . -B build/mcu -G Ninja
+          -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-arm-none-eabi.cmake
+          -DCMAKE_BUILD_TYPE=MinSizeRel
+          -DCMAKE_CXX_FLAGS='-Wall -Wextra -Werror'
+        && cmake --build build/mcu --parallel $(nproc)
+        && scripts/check-zero-heap.sh build/mcu
+
+        echo '=== iostream guard ==='
+        ! grep -r '#include.*iostream' include/ src/ tests/ 2>/dev/null
+
+        echo '=== ifdef guard ==='
+        ! grep -rn '#ifdef\|#if defined' include/calippopen/ \
+          --exclude-dir=linux --exclude-dir=vcan
+
+        echo '=== virtual guard ==='
+        ! grep -rn 'virtual ' include/calippopen/
+
+        echo '=== Tests ==='
+        ip link add vcan0 type vcan 2>/dev/null || true
+        && ip link set vcan0 up
+        && ctest --test-dir build/linux -V --output-junit test-results/ci.xml
+
+        echo '=== CI PASSED ==='
+      "
+
+volumes:
+  calippopen-build-cache:

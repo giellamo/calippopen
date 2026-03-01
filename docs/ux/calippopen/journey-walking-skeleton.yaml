@@ -1,0 +1,117 @@
+name: walking-skeleton
+epic: calippopen
+description: >
+  Get one Heartbeat frame to transfer on both Linux (vcan) and MCU
+  from the same shared C++20 codebase with zero heap allocation.
+jobs_served:
+  - J1  # partial — validates zero-alloc compile on MCU
+  - J3  # core — validates cross-target shared headers
+persona: any-developer
+date: 2026-02-28
+
+stages:
+  - id: bootstrap
+    name: Bootstrap
+    actor_action: Add calippopen via CMake FetchContent
+    system_response: CMake resolves headers; sets -std=c++20 and freestanding flags for MCU target
+    expected_output: Project compiles with empty main on both toolchains
+    shared_artifacts:
+      - CMakeLists.txt
+    emotion: cautious
+    confidence: 2
+
+  - id: od-definition
+    name: OD Definition
+    actor_action: Create od/device_od.hpp with constexpr OD (Device Type + Heartbeat Producer)
+    system_response: Compiler validates OD structure via C++20 concepts at build time
+    expected_output: Build succeeds; malformed OD entries produce static_assert with readable message
+    shared_artifacts:
+      - od/device_od.hpp
+    emotion: curious
+    confidence: 3
+    single_source_of_truth: od/device_od.hpp
+
+  - id: linux-driver
+    name: Linux / vcan Driver
+    actor_action: Implement VcanDriver satisfying CanDriver<VcanDriver> concept
+    system_response: Concept satisfaction checked at compile time; no runtime overhead
+    expected_output: VcanDriver opens vcan0, sends and receives CAN FD frames
+    shared_artifacts:
+      - drivers/vcan_driver.hpp
+    emotion: growing-confidence
+    confidence: 3
+
+  - id: mcu-driver-stub
+    name: MCU Driver Stub
+    actor_action: Implement McuCanDriver stub satisfying CanDriver concept for arm target
+    system_response: arm-none-eabi-g++ compiles shared headers; concept check passes
+    expected_output: MCU binary links; stub logs frame to UART instead of CAN peripheral
+    shared_artifacts:
+      - drivers/mcu_can_driver.hpp
+    emotion: mild-anxiety
+    confidence: 3
+    risk: C++20 freestanding compliance of shared headers
+
+  - id: shared-logic
+    name: Shared Protocol Logic
+    actor_action: >
+      Instantiate HeartbeatProducer<DeviceOd, CanDriver> from shared header;
+      include same header in both Linux and MCU builds
+    system_response: Both builds compile the same template instantiation; no platform ifdefs required
+    expected_output: Single HeartbeatProducer type shared across targets
+    shared_artifacts:
+      - protocol/heartbeat_producer.hpp
+    emotion: relief
+    confidence: 4
+
+  - id: linux-smoke-test
+    name: Linux Smoke Test
+    actor_action: Run Linux binary against vcan0 with a candump listener on the same interface
+    system_response: calippopen emits Heartbeat frame at 1 Hz (COB-ID 0x700 + NodeID, payload = NMT state)
+    expected_output: Frame visible in candump; automated test asserts frame ID and payload byte
+    shared_artifacts: []
+    emotion: delight
+    confidence: 5
+    success_criteria:
+      - frame_id: "0x701"  # Node-ID = 1
+      - payload_byte_0: "0x05"  # Operational state
+
+  - id: mcu-cross-compile
+    name: MCU Cross-Compile
+    actor_action: cmake --build . --target mcu with arm-none-eabi-g++ toolchain
+    system_response: Shared headers compile under freestanding C++20; linker map shows no heap symbols
+    expected_output: MCU ELF binary links cleanly; map confirms zero heap allocation
+    shared_artifacts:
+      - build/mcu/calippopen_skeleton.elf
+    emotion: satisfaction
+    confidence: 5
+
+error_paths:
+  - stage: bootstrap
+    failure: CMake version < 3.28
+    response: "Error: calippopen requires CMake >= 3.28 for C++20 freestanding support"
+
+  - stage: od-definition
+    failure: OD entry type mismatch
+    response: "static_assert failed: OD index 0x1017 expects uint16_t, got uint32_t"
+
+  - stage: linux-driver
+    failure: VcanDriver missing concept method
+    response: "concept CanDriver<VcanDriver> not satisfied: missing method 'send(CanFdFrame)'"
+
+  - stage: mcu-driver-stub
+    failure: Shared header uses hosted std feature (e.g., std::vector)
+    response: Freestanding compile error pointing to included header and offending symbol
+
+  - stage: linux-smoke-test
+    failure: vcan0 interface not up
+    response: >
+      "RuntimeError: vcan0 not found.
+       Run: sudo modprobe vcan && sudo ip link add vcan0 type vcan && sudo ip link set vcan0 up"
+
+definition_of_done:
+  - cmake --build . --target linux_test passes (Heartbeat received on vcan)
+  - cmake --build . --target mcu succeeds with arm-none-eabi-g++ 12+
+  - No heap allocation in MCU binary (verified by linker map)
+  - od/device_od.hpp included by both targets without ifdef guards
+  - Zero warnings on -Wall -Wextra -Werror for both targets

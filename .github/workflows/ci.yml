@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  ci:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Load vcan kernel module on the host runner before the container starts.
+      # The container uses NET_ADMIN to create the vcan0 interface.
+      - name: Load vcan kernel module
+        run: sudo modprobe vcan
+
+      # Cache the Docker image layer to speed up repeated builds.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Cache Docker layers
+        uses: actions/cache@v4
+        with:
+          path: /tmp/.buildx-cache
+          key: ${{ runner.os }}-buildx-${{ hashFiles('Dockerfile') }}
+          restore-keys: |
+            ${{ runner.os }}-buildx-
+
+      - name: Build Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          load: true
+          tags: calippopen-dev:latest
+          cache-from: type=local,src=/tmp/.buildx-cache
+          cache-to: type=local,dest=/tmp/.buildx-cache-new,mode=max
+
+      # Rotate the cache (prevents unbounded growth).
+      - name: Rotate build cache
+        run: |
+          rm -rf /tmp/.buildx-cache
+          mv /tmp/.buildx-cache-new /tmp/.buildx-cache
+
+      - name: Run CI gate
+        run: |
+          docker run --rm \
+            --cap-add=NET_ADMIN \
+            -v "${{ github.workspace }}:/workspace" \
+            -w /workspace \
+            calippopen-dev:latest \
+            bash -c "
+              set -e
+
+              echo '=== Linux build (g++-14, -Wall -Wextra -Werror) ==='
+              cmake -S . -B build/linux -G Ninja \
+                -DCMAKE_BUILD_TYPE=Debug \
+                -DCMAKE_CXX_COMPILER=g++-14 \
+                -DCMAKE_CXX_FLAGS='-Wall -Wextra -Werror'
+              cmake --build build/linux --parallel \$(nproc)
+
+              echo '=== MCU cross-compile (arm-none-eabi-g++) ==='
+              cmake -S . -B build/mcu -G Ninja \
+                -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-arm-none-eabi.cmake \
+                -DCMAKE_BUILD_TYPE=MinSizeRel \
+                -DCMAKE_CXX_FLAGS='-Wall -Wextra -Werror'
+              cmake --build build/mcu --parallel \$(nproc)
+              bash scripts/check-zero-heap.sh build/mcu
+
+              echo '=== iostream guard ==='
+              ! grep -r '#include.*iostream' include/ src/ tests/ 2>/dev/null
+
+              echo '=== ifdef guard (core headers) ==='
+              ! grep -rn '#ifdef\|#if defined' include/calippopen/ \
+                --exclude-dir=linux --exclude-dir=vcan
+
+              echo '=== virtual guard (core headers) ==='
+              ! grep -rn 'virtual ' include/calippopen/
+
+              echo '=== vcan0 setup ==='
+              ip link add vcan0 type vcan 2>/dev/null || true
+              ip link set vcan0 up
+
+              echo '=== Tests ==='
+              mkdir -p test-results
+              ctest --test-dir build/linux -V \
+                --output-junit /workspace/test-results/results.xml
+
+              echo '=== CI PASSED ==='
+            "
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: test-results/
