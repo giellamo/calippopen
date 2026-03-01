@@ -28,4 +28,5 @@ include(Catch)
 
 # ── Subdirectories ────────────────────────────────────────────────────────────
 
+add_subdirectory(unit)
 add_subdirectory(acceptance)

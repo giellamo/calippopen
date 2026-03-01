@@ -8,6 +8,10 @@
 set(CMAKE_SYSTEM_NAME Generic)
 set(CMAKE_SYSTEM_PROCESSOR arm)
 
+# Tell the top-level CMakeLists.txt we are in freestanding MCU mode.
+# This suppresses tests and hosted-only library targets.
+set(CALIPPOPEN_TARGET "mcu" CACHE STRING "calippopen build target: linux | mcu")
+
 # Locate the cross-compiler. Prefer explicit path, fall back to PATH lookup.
 find_program(ARM_GCC   arm-none-eabi-gcc   REQUIRED)
 find_program(ARM_GXX   arm-none-eabi-g++   REQUIRED)

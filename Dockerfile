@@ -15,6 +15,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     # ARM bare-metal toolchain (MCU cross-compile + linker map inspection)
     gcc-arm-none-eabi \
     binutils-arm-none-eabi \
+    # ARM C++ headers (libstdc++ headers + newlib headers for freestanding C++20)
+    libstdc++-arm-none-eabi-dev \
+    libnewlib-dev \
     # CAN networking
     can-utils \
     iproute2 \

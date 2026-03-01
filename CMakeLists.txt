@@ -54,6 +54,25 @@ endif()
 
 add_subdirectory(src)
 
+# ── MCU freestanding compile target ──────────────────────────────────────────
+# Compiles calippopen::core headers with arm-none-eabi-g++ freestanding flags.
+# Used to verify the freestanding constraint (CI invariant #1, ADR-003).
+
+if(CALIPPOPEN_TARGET STREQUAL "mcu")
+    # Freestanding compile check: build core headers as a static library under
+    # arm-none-eabi freestanding flags. This validates CI invariant #1 and ADR-003.
+    # In step 03-01 this becomes a full ELF executable with a linker script.
+    add_library(calippopen_mcu STATIC src/mcu/main_mcu.cpp)
+
+    target_link_libraries(calippopen_mcu PRIVATE calippopen::core)
+
+    target_compile_options(calippopen_mcu PRIVATE
+        ${CALIPPOPEN_MCU_FLAGS}
+        ${CALIPPOPEN_MCU_CPU_FLAGS}
+        -Werror
+    )
+endif()
+
 # ── Tests ─────────────────────────────────────────────────────────────────────
 # Tests are only built on the Linux target — MCU target compiles headers only.
 
